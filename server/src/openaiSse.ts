@@ -1,12 +1,16 @@
 // Minimal parser for OpenAI-compatible SSE stream.
 // We forward tokens as they arrive.
 
+// Exactly one of onDone and onError is called, so the caller can always end
+// the response it has already started.
 export async function pipeOpenAiLikeStreamToSse(args: {
   upstream: Response;
   onDelta: (delta: string) => void;
   onDone: () => void;
+  onError?: (message: string) => void;
 }) {
   const { upstream, onDelta, onDone } = args;
+  const onError = args.onError ?? (() => onDone());
 
   if (!upstream.body) throw new Error('Upstream response has no body');
 
@@ -16,7 +20,14 @@ export async function pipeOpenAiLikeStreamToSse(args: {
   let buffer = '';
 
   while (true) {
-    const { value, done } = await reader.read();
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    const { value, done } = chunk;
     if (done) break;
 
     buffer += decoder.decode(value, { stream: true });

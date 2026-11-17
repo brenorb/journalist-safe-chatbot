@@ -93,6 +93,13 @@ app.post('/api/text', async (request, reply) => {
       reply.raw.write('data: [DONE]\n\n');
       reply.raw.end();
     },
+    // The SSE headers are already sent, so an upstream failure must end
+    // the stream here or the client waits for a reply that never comes.
+    onError: (message) => {
+      request.log.warn({ message }, 'upstream stream failed');
+      reply.raw.write(`data: ${JSON.stringify({ error: 'upstream stream failed' })}\n\n`);
+      reply.raw.end();
+    },
   });
 });
 
