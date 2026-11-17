@@ -43,3 +43,9 @@ test('a stream that breaks midway still ends, with an error', async () => {
   assert.deepEqual(tokens, ['Hel']);
   assert.deepEqual(events, ['error:connection reset']);
 });
+
+test('CRLF frames and a final frame without a blank line are relayed', async () => {
+  const { tokens, events } = await relay(upstreamFrom([frame('Hel', '\r\n'), frame('lo', '\r\n').trimEnd()]));
+  assert.deepEqual(tokens, ['Hel', 'lo']);
+  assert.deepEqual(events, ['done']);
+});

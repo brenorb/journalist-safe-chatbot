@@ -30,7 +30,8 @@ export async function pipeOpenAiLikeStreamToSse(args: {
     const { value, done } = chunk;
     if (done) break;
 
-    buffer += decoder.decode(value, { stream: true });
+    // SSE allows CRLF line endings; split frames on LF only.
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
 
     // SSE frames separated by \n\n
     while (true) {
@@ -40,28 +41,36 @@ export async function pipeOpenAiLikeStreamToSse(args: {
       const frame = buffer.slice(0, idx);
       buffer = buffer.slice(idx + 2);
 
-      for (const line of frame.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-
-        const data = trimmed.slice('data:'.length).trim();
-        if (data === '[DONE]') {
-          onDone();
-          return;
-        }
-
-        try {
-          const json = JSON.parse(data);
-          const delta: string | undefined =
-            json?.choices?.[0]?.delta?.content ??
-            json?.choices?.[0]?.message?.content;
-          if (delta) onDelta(delta);
-        } catch {
-          // ignore partial/invalid lines
-        }
+      if (relayFrame(frame, onDelta)) {
+        onDone();
+        return;
       }
     }
   }
 
+  // A last frame may end without the blank line that closes a frame.
+  if (buffer.trim()) relayFrame(buffer, onDelta);
   onDone();
+}
+
+/** Relay one SSE frame's tokens; returns true at the [DONE] marker. */
+function relayFrame(frame: string, onDelta: (delta: string) => void): boolean {
+  for (const line of frame.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+
+    const data = trimmed.slice('data:'.length).trim();
+    if (data === '[DONE]') return true;
+
+    try {
+      const json = JSON.parse(data);
+      const delta: string | undefined =
+        json?.choices?.[0]?.delta?.content ??
+        json?.choices?.[0]?.message?.content;
+      if (delta) onDelta(delta);
+    } catch {
+      // ignore partial/invalid lines
+    }
+  }
+  return false;
 }
